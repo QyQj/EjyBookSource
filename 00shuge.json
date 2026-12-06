@@ -1,0 +1,54 @@
+[
+  {
+    "bookSourceName": "00小说网 (23.224.90.121)",
+    "bookSourceUrl": "http://23.224.90.121",
+    "bookSourceType": 0,
+    "bookSourceGroup": "小说",
+    "enabled": true,
+    "enabledExplore": true,
+    "enabledCookieJar": true,
+    "bookUrlPattern": "http://23\\.224\\.90\\.121/book/\\d+/",
+    "bookSourceComment": "A类直出站点（m.00shuge.com 镜像）。无 Cookie/令牌守卫，10次突发请求无 429。搜索为 POST /s.php；目录与正文均分页，ruleContent.nextContentUrl 仅匹配“下一页”并由 replaceRegex 拼接分页断句。",
+    "lastUpdateTime": 1796575500000,
+    "header": "{\"User-Agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\"}",
+    "searchUrl": "@js:'/s.php,' + JSON.stringify({method: 'POST', body: 'searchkey=' + encodeURIComponent(key) + '&type=articlename'})",
+    "ruleSearch": {
+      "checkKeyWord": "诸神愚戏",
+      "bookList": "@css:.searchresult p.sone",
+      "name": "@css:a[href]@text",
+      "author": "@css:.author@text",
+      "bookUrl": "@css:a[href]@href"
+    },
+    "exploreUrl": "玄幻奇幻::/sort/1_{{page}}/\n武侠仙侠::/sort/2_{{page}}/\n都市言情::/sort/3_{{page}}/\n历史军事::/sort/4_{{page}}/\n游戏竞技::/sort/5_{{page}}/\n科幻灵异::/sort/6_{{page}}/\n其他类型::/sort/7_{{page}}/\n完本小说::/full/{{page}}/\n总排行榜::/top/allvisit_{{page}}/\n月排行榜::/top/monthvisit_{{page}}/\n周排行榜::/top/weekvisit_{{page}}/\n日排行榜::/top/dayvisit_{{page}}/\n最近更新::/top/lastupdate_{{page}}/\n最新入库::/top/postdate_{{page}}/",
+    "ruleExplore": {
+      "bookList": "@css:.branch_menu .article, .articlegeneral, .full_content",
+      "name": "@css:h6 a@text||@css:.p2 a@text",
+      "author": "@css:.author@text||@css:.p3@text",
+      "bookUrl": "@css:h6 a@href||@css:.p2 a@href",
+      "coverUrl": "@css:.pic img@src",
+      "intro": "@css:.simple@text##\\\\n##\n",
+      "kind": "@css:.p1@text##\\[|\\]"
+    },
+    "ruleBookInfo": {
+      "name": "@css:meta[property=og:novel:book_name]@content||@css:.cataloginfo h3@text",
+      "author": "@css:meta[property=og:novel:author]@content||@css:.infotype p:contains(作者：)@text##^作者：",
+      "coverUrl": "@css:meta[property=og:image]@content||@css:.infohead .pic img@src",
+      "kind": "@css:.infotype p:contains(类型：)@text##^类型：",
+      "lastChapter": "@css:meta[property=og:novel:latest_chapter_name]@content||@css:.infotype p:contains(最新章节：) a@text",
+      "updateTime": "@css:meta[property=og:novel:update_time]@content||@css:.infotype p:contains(更新时间：)@text##^更新时间：",
+      "intro": "@css:.intro p@text##\\\\n##\n",
+      "tocUrl": ""
+    },
+    "ruleToc": {
+      "chapterList": "@css:.info_menu1:has(h3:contains(正文)) .list_xm li",
+      "chapterName": "@css:a@text",
+      "chapterUrl": "@css:a@href",
+      "nextTocUrl": "@css:select[name=pageselect] option@value"
+    },
+    "ruleContent": {
+      "content": "@css:#novelcontent@html##<div[^>]*id=\"content_tip\"[^>]*>[\\s\\S]*?</div>|<ul[^>]*class=\"novelbutton\"[^>]*>[\\s\\S]*?</ul>|<script[\\s\\S]*?</script>|[^\\n<>]*\\(第\\d+/\\d+页\\)|（本章未完，请点击下一页继续阅读）",
+      "nextContentUrl": "@css:.content_novel > ul.novelbutton a:contains(下一页)@href",
+      "replaceRegex": "##(?<=[\\u4e00-\\u9fa5，、；])\\n+(?=[\\u4e00-\\u9fa5，、；。！？…”])##"
+    }
+  }
+]
