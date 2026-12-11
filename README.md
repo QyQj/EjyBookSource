@@ -12,29 +12,32 @@ Legado (阅读 3.0) 书源仓库。
 ## 书海阁（book.washai.net）
 
 正文不在章节 HTML 里，而是页面加载后由 JS 调 `/book/queryReadPage` 拿 JSON；
-书源用 `@js:` 规则自动取令牌、调接口、取 `contentHtml`，不需要浏览器渲染。
+书源用 `@js:` 规则自动取令牌、调接口、取 `contentHtml`。
 
-### 站点已启用 Cloudflare 托管质询
+### 登录（真实账号）
 
-纯 HTTP 请求（包括 Legado 自己的 OkHttp）现在会拿到：
+书源菜单 →「登录」是一个表单：邮箱/用户名 + 密码 + 记住登录。
 
-```
-HTTP/1.1 403 Forbidden
-Cf-Mitigated: challenge
-```
+- `POST /user/login`（`username`/`password`/`remember`）→ 返回 JWT
+- 登录态写到 cookie `Authorization` 和 `FrontLogin`，同时写进登录请求头，
+  之后每个请求都会带 `Authorization: <JWT>`
+- 站点自带用户接口就是用这个请求头鉴权的（`/user/mergeReadHistory` 等）
+- 表单里的「网页登录」按钮可以打开站点自己的登录页（也能顺手过 Cloudflare 验证）
 
-挑战是 JS 算出来的，`cf_clearance` 只能由真实浏览器获得。书源为此加了两处：
+### Cloudflare
 
-1. **`loginUrl`** — 书源菜单点「登录」，内嵌浏览器打开站点，过一次验证（需要时点一下）。
-   Legado 会把 WebView 的 cookie 写进 CookieJar，`cf_clearance` 虽然是 HttpOnly，
-   Android WebView 的 `getCookie` 仍会返回它；之后所有请求自动带上。
-2. **`loginCheckJs`** — 每个响应都会检查是不是挑战页；是的话自动拉起同一个内嵌浏览器，
-   过完验证后重新请求并替换响应。`cf_clearance` 通常几十分钟过期，靠这个自愈。
+站点在 2026-12 初短暂开过整站挑战，之后恢复成部分导航请求挑战。书源自带三层降级：
 
-### 注意事项
+1. 直接调接口（最快，一次请求）
+2. 隐藏 WebView 渲染章节页，从 DOM 里抠正文
+3. 弹出浏览器让用户过验证，完成后直接从 DOM 取正文（`startBrowserAwait(..., false)`）
 
-- `cf_clearance` 绑 **IP + UA**：书源 `header` 里的 UA 就是登录 WebView 的 UA
-  （Legado 会同步），**不要在登录后修改 UA**，否则验证立刻失效。
-- 站点限速约 1 次/秒，连续快速翻页可能触发 `429`，等十几秒即可。
-- 若换网络（切 Wi-Fi/流量）导致 IP 变化，`cf_clearance` 会失效，重新点「登录」过一次验证即可。
-- 书源里的 JSON 已通过本地校验器跑过「搜索/详情/目录/正文」四段；Cloudflare 这段需要在设备上点一次验证。
+> `startBrowserAwait` 第三个参数必须传 `false`，否则 Legado 会用 OkHttp 重取一次，
+> 被 CF 挡住时拿回来的还是挑战页——这就是「登录页点了验证却没用」的原因。
+
+### 注意
+
+- `cf_clearance` 绑 IP + UA：书源 `header` 的 UA 就是 WebView 的 UA，别中途改
+- 限速约 1 次/秒，连续快速翻页可能 `429`
+- 登录凭证过期后重新走一次表单登录即可
+
