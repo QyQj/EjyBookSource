@@ -23,6 +23,7 @@ Legado (阅读 3.0) 书源仓库。
   之后每个请求都会带 `Authorization: <JWT>`
 - 站点自带用户接口就是用这个请求头鉴权的（`/user/mergeReadHistory` 等）
 - 表单里的「网页登录」按钮可以打开站点自己的登录页（也能顺手过 Cloudflare 验证）
+- 登录/退出都有 toast 提示；登录成功会再查一次 `/user/userinfo` 确认昵称
 
 ### Cloudflare
 
@@ -34,6 +35,12 @@ Legado (阅读 3.0) 书源仓库。
 
 > `startBrowserAwait` 第三个参数必须传 `false`，否则 Legado 会用 OkHttp 重取一次，
 > 被 CF 挡住时拿回来的还是挑战页——这就是「登录页点了验证却没用」的原因。
+
+### 阅读记录
+
+站点章节页打开时会 `POST /user/addReadHistory {bookId, preContentId}`（`preContentId` 是上一章 id，
+和网页端一致）。书源在拿到正文后跟着上报一次，前提是已登录；未登录不报。
+这样账号里的「阅读历史」就会随阅读更新。
 
 ### 注意
 
