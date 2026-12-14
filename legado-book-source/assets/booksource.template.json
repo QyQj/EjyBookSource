@@ -1,0 +1,50 @@
+[
+  {
+    "bookSourceName": "站点名",
+    "bookSourceUrl": "https://example.com",
+    "bookSourceType": 0,
+    "bookSourceGroup": "小说",
+    "enabled": true,
+    "enabledExplore": true,
+    "enabledCookieJar": true,
+    "bookUrlPattern": "https://example\\.com/book/\\d+\\.html",
+    "bookSourceComment": "填：正文接口、令牌从哪下发/活多久、接口必须带哪些头、限速多少",
+    "lastUpdateTime": 0,
+    "header": "@js:var root = \"https://example.com/\";\nvar tk = \"\";\ntry { tk = cookie.getKey(root, \"TOKEN_NAME\") || \"\"; } catch (e) {}\nvar h = {\n    \"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\",\n    \"Accept\": \"text/html,application/xhtml+xml\",\n    \"Referer\": root\n};\nif (tk) {\n    h[\"X-Browser-Token\"] = tk;\n    h[\"X-Requested-With\"] = \"XMLHttpRequest\";\n    h[\"Cookie\"] = \"TOKEN_NAME=\" + tk;\n}\nJSON.stringify(h);",
+    "searchUrl": "@js:'/search?k=' + encodeURIComponent(key)",
+    "ruleSearch": {
+      "checkKeyWord": "一本书名",
+      "bookList": "@css:#bookList > article.bookCard",
+      "name": "@css:.title a@text",
+      "author": "@css:.author a@text",
+      "bookUrl": "@css:.title a@href",
+      "coverUrl": "@css:img@src",
+      "intro": "@css:.desc@text",
+      "kind": "@css:.cat@text",
+      "lastChapter": "@css:.latest a@text",
+      "updateTime": "@css:.time@text"
+    },
+    "exploreUrl": "全部::/list?page={{page}}\n玄幻::/list?c=1&page={{page}}",
+    "ruleExplore": {},
+    "ruleBookInfo": {
+      "name": "@css:#bookName@text",
+      "author": "@css:#bookAuthor@text",
+      "coverUrl": "@css:#bookCoverImg@src",
+      "intro": "@js:var m = String(src).match(/\"description\":\"((?:[^\"\\\\]|\\\\.)*)\"/); m ? JSON.parse('\"' + m[1] + '\"') : \"\";",
+      "kind": "@css:#bookCatBadge@text &&  ·  && @css:#bookStatus@text",
+      "wordCount": "@css:#bookWordCount@text",
+      "lastChapter": "@css:#lastIndexLink@text",
+      "updateTime": "@css:#bookLastUpdateTime@text",
+      "tocUrl": "@css:#allIndexLink@href"
+    },
+    "ruleToc": {
+      "chapterList": "@css:#bookIndexList > li[data-index-id]",
+      "chapterName": "@css:a@ownText",
+      "chapterUrl": "@css:a@href##^(?:https?://example\\.com)?/book/(\\d+)/(\\d+)\\.html$##https://example.com/api/chapter?bookId=$1&chapterId=$2&format=html",
+      "nextTocUrl": "@css:link[rel=next]@href"
+    },
+    "ruleContent": {
+      "content": "@js:var BASE = \"https://example.com\";\nvar ROOT = BASE + \"/\";\nfunction tok() {\n    var t = \"\";\n    try { t = java.getCookie(ROOT, \"TOKEN_NAME\") || \"\"; } catch (e) {}\n    return t;\n}\nfunction parse(txt) {\n    if (!txt) return \"\";\n    try {\n        var j = JSON.parse(String(txt));\n        if (j && j.code == 200 && j.data) return j.data.contentHtml || j.data.content || \"\";\n    } catch (e) {}\n    return \"\";\n}\nfunction call(bid, cid, tk) {\n    var api = BASE + \"/api/chapter?bookId=\" + bid + \"&chapterId=\" + cid + \"&format=html\";\n    var opt = \",{\\\"headers\\\":{\\\"X-Browser-Token\\\":\\\"\" + tk + \"\\\",\\\"X-Requested-With\\\":\\\"XMLHttpRequest\\\",\\\"Referer\\\":\\\"\" + BASE + \"/\\\",\\\"Cookie\\\":\\\"TOKEN_NAME=\" + tk + \"\\\"}}\";\n    try { return parse(java.ajax(api + opt)); } catch (e) { return \"\"; }\n}\nvar html = parse(typeof src !== \"undefined\" ? src : \"\");\nif (!html) {\n    var u = \"\";\n    try { u = (chapter && chapter.url) ? chapter.url : (baseUrl || \"\"); } catch (e) {}\n    var m = String(u).match(/\\/book\\/(\\d+)\\/(\\d+)\\.html/);\n    if (!m) m = String(u).match(/bookId=(\\d+)[\\s\\S]*chapterId=(\\d+)/);\n    if (m) {\n        var tk = tok();\n        if (!tk) { try { java.ajax(ROOT + \",{\\\"headers\\\":{\\\"Accept\\\":\\\"text/html\\\"}}\"); } catch (e) {} tk = tok(); }\n        if (tk) html = call(m[1], m[2], tk);\n    }\n}\nhtml;"
+    }
+  }
+]
