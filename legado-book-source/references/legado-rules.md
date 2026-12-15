@@ -60,6 +60,8 @@ java.get(url, {"k":"v"})             // Jsoup 的 Connection.Response，绕开 A
 java.post(url, body, headers)
 java.getCookie(tag)                  // tag 一般是 URL；返回 "k=v; k2=v2"
 java.getCookie(tag, key)             // 只取某个 key
+source.get(key) / source.put(key, v) // 书源变量（持久化）；部分客户端没有，访问要 try/catch + cookie 兜底
+java.randomUUID()                    // 没有 WebCrypto 时当随机源
 java.base64Encode/Decode、md5Encode、encodeURI…
 ```
 
@@ -78,6 +80,15 @@ url,{"method":"POST","body":"a=1","charset":"gbk","headers":{"X":"1"},"retry":2,
 `AnalyzeUrl` 会从最后一个 `,{` 处切开，把 `headers` 合进请求头（**优先于书源 header**），
 并支持 method/body/charset/retry/webView/dnsIp/js。`java.ajax` 同样认这套。
 
+细节：
+
+- `java.ajax(url, {headers})` 实际是 `AnalyzeUrl(url, source)`：先取书源全局 `header` + 登录头，
+  再用 options 里的 `headers` 覆盖同名项；`CookieJar` 自动合并（jar 在前，显式 `Cookie` 覆盖同名）
+- POST JSON 要同时给 `"method":"POST"`、`"body": JSON.stringify(obj)`、`"headers":{"Content-Type":"application/json"}`；
+  body 是 JSON 时 `AnalyzeUrl` 不会拆成表单字段，而是原样 `post(body)`（实测可用）
+- 需要逐请求签名时（`METHOD\npath?query\nts\nnonce`）：在正文/目录规则里自己 `java.ajax` 并传签名头，
+  别指望全局 `header`（它拿不到 URL）
+
 ## 5. `enabledCookieJar`
 
 - `AnalyzeUrl` 请求前会加内部标记头 `CookieJar`，OkHttp 网络拦截器据此：
@@ -87,6 +98,28 @@ url,{"method":"POST","body":"a=1","charset":"gbk","headers":{"X":"1"},"retry":2,
 - 读取用 `cookie.getKey(url, key)` / `java.getCookie(url, key)`，域名按二级域匹配
 
 含义：**不给 `enabledCookieJar: true`，就存不住令牌**；而会话 cookie 重启 App 后消失。
+
+**`cookie.setCookie(url, cookieStr)` 是整条替换该域 cookie**（`CookieStore.replaceCookie` 才合并），
+所以往 CookieJar 写一个值之前，先读 `cookie.getCookie(url)` 合并再写，否则会把 token/Authorization 冲掉：
+
+```js
+function setCookieMerged(name, value) {
+    var cur = ""; try { cur = cookie.getCookie(ROOT) || ""; } catch (e) {}
+    var parts = cur ? String(cur).split(";") : [], out = [], done = false;
+    for (var i = 0; i < parts.length; i++) {
+        var s = String(parts[i]).replace(/^\s+|\s+$/g, "");
+        if (!s) continue;
+        var eq = s.indexOf("="), k = eq > 0 ? s.substring(0, eq) : s;
+        if (k === name) { if (value !== "") out.push(name + "=" + value); done = true; }
+        else out.push(s);
+    }
+    if (!done && value !== "") out.push(name + "=" + value);
+    try { cookie.setCookie(ROOT, out.join("; ")); } catch (e) {}
+}
+```
+
+另外 `CookieStore` 只存 `k=v` 字符串、不存过期时间：**过期 cookie 会一直留在 jar 里**，
+直到服务端拒绝（`403 请求无效` 之类），所以规则里必须留「刷新令牌后重试」的自愈路径。
 
 ## 5.5 登录相关字段的写法（很容易踩）
 
@@ -266,6 +299,12 @@ return "安卓";
 
 稳妥写法：`var` + 字符串拼接 + `function` + `for` 循环。JSON 处理用 `JSON.parse/stringify`。
 
+**没有 WebCrypto、也没有 BigInt**：Rhino 里没有 `crypto.subtle`、`BigInt`；iOS 源阅也没有 Java 类
+（`Packages.java.security` 只在 Android Legado 可用）。要 ECDSA/HMAC 只能纯 ES5 实现：
+用 16-bit limb 数组做 Montgomery 乘法 + Jacobian 点运算 + RFC 6979 确定性 k，
+完整清单、性能与自测方法见 `references/browser-proof-and-signing.md` 第 4 节。
+`java.randomUUID()` 可当随机源（没有就退回 `Math.random()` + 时间做 SHA-256 种子）。
+
 ## 8. 本地校验器与真机的差异
 
 `assets/legado-check.mjs` 按上面的事实实现，但：
@@ -276,8 +315,10 @@ return "安卓";
 | CSS | Python bs4 | jsoup（`@css:` 子集基本一致，极端选择器有差异） |
 | `@json:` | 只支持 `$.a.b` / `[0]` / `[*]` | 完整 JsonPath（过滤表达式等） |
 | `@XPath:` | 不支持 | 支持 |
-| CookieJar | 内存简化版（持久/会话不区分） | 写库 + 会话内存 |
-| WebView 降级 | 无 | 有 |
+| CookieJar | 内存简化版（`getCookie/setCookie/getKey` 都支持；`setCookie` 按整条替换） | 写库 + 会话内存 |
+| URL 选项 | 支持 method/body/headers/`webView`（`webView` 返回空 body 走降级） | 完整（含 `webJs`、重试、dnsIp） |
+| 规则内绑定 | `java.ajax`（含 POST JSON）、`source.get/put`、`java.randomUUID/longToast/startBrowserAwait` | 同名 API + WebView |
+| WebView 降级 | 无（`webView:true` 返回空） | 有 |
 | 并发限速 | 固定 1.2s 间隔 | `concurrentRate` + 服务端限速 |
 
 所以：校验器通过 ≠ 真机一定通过（尤其 JS 语法和极端选择器），但**校验器失败 = 真机基本也会失败**，

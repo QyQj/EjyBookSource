@@ -16,6 +16,7 @@ description: 给定一个小说/漫画站点，分析它的正文是怎么来的
 | --- | --- | --- |
 | A 直出 | 章节页 HTML 里正文在某个 `div` 里 | 纯 `@css:`，最省事 |
 | B XHR/接口 | 章节页容器是空壳，`<script>` 里有 `fetch`/`$.ajax`/`url:` | `chapterUrl` 改写成接口 + `@js:` 取 JSON 字段 |
+| B+ 设备证明/签名 | 接口 403 body 带 `browserProofRequired`/`captchaRequired`，JS 里有 `/browser/proof/*`、`X-Browser-Proof-*`、`signBookRequest` | 纯 JS 做 ECDSA 挑战 + 逐请求 HMAC 签名，正文规则自己发接口（见 `references/browser-proof-and-signing.md`） |
 | C 加密/混淆 | 正文是 base64/密文，或字体反爬 | `@js:` 解密；字体方案基本放弃 |
 | D 需登录 | 401/1001，或章节列表大段 VIP | 留 `loginUrl`，别硬破 |
 | E 人机验证 | `Cf-Mitigated: challenge`、`Just a moment...`、Turnstile、瑞数 | `loginUrl` + `loginCheckJs`，人工过一次验证（见 `references/antibot.md`） |
@@ -29,10 +30,13 @@ description: 给定一个小说/漫画站点，分析它的正文是怎么来的
 2. **找正文容器**：详情页/章节页里有没有正文？空壳就是 B 类。
 3. **翻 JS**：`grep -oE '<script[^>]*src="[^"]*"'` 拿全部脚本，挑 `reader_*`/`book_*` 这类名字，
    grep 接口路径。接口通常长这样：`/book/queryReadPage?...&contentFormat=html`。
-4. **裸请求接口**：先不带任何头，记下状态码和 body。**状态码是路标**：
+   还要重点看**守卫脚本**（`front_guard.js` / `front_request.js` / `common.js`）：grep
+   `"/browser/`、`"X-[A-Za-z-]+"`、`browserProofRequired`、`captchaRequired`、`signBookRequest`；
+   有 `/browser/proof/*` 或每请求签名头就直接按 `references/browser-proof-and-signing.md` 走。
+4. **裸请求接口**：先不带任何头，记下状态码和 body（**403 也要看 JSON body 里的标志位**）。**状态码是路标**：
    - `200` 但有 `code!=200` → 业务错误（VIP/参数错）
    - `400` → 缺某个"让服务端当 XHR"的头
-   - `403` → 令牌/Referer/来源校验
+   - `403` → 令牌/Referer/来源校验；body 里 `browserProofRequired` / `captchaRequired` → 设备证明/风控
    - `429` → 限速
    - `200` 正常 → 直接进第 6 步
 5. **丢头法**定位校验项：把浏览器请求的所有头列出来，逐个"只删一个"重放，看哪一个一删就失败。
@@ -60,6 +64,9 @@ description: 给定一个小说/漫画站点，分析它的正文是怎么来的
    ```
    @css:a@href##^/book/(\d+)/(\d+)\.html$##https://sit/book/queryReadPage?bookId=$1&bookIndexId=$2&contentFormat=html
    ```
+   **例外（B+ 签名/证明类）**：接口要求逐请求签名时不要改成接口地址——Legado 抓 `chapterUrl`
+   只带全局 `header`、不会签名，每章先吃一次 403 还会抬风控。改成绝对 HTML 地址
+   （`https://sit/book/$1/$2.html`，顺带续期令牌），正文规则自己拼接口 + 签名。
 5. **`header`（B 类关键）**：用 `@js:` 动态拼头，令牌从 CookieJar 读：
    ```js
    var tk = cookie.getKey("https://sit/", "token_name") || "";
@@ -75,6 +82,19 @@ description: 给定一个小说/漫画站点，分析它的正文是怎么来的
    ```
    重试用 `java.ajax(接口 + ',{"headers":{...}}')`，这里 `java` 是 AnalyzeRule，**有 ajax**。
 7. **`enabledCookieJar: true`**：令牌靠它持久化，`cookie.getKey` / `java.getCookie` 才读得到。
+
+## 接口有设备证明 / 逐请求签名时（B+）
+
+出现 `browserProofRequired`、`X-Browser-Proof-*`、`/browser/proof/*`、`signBookRequest` 这类东西时，
+按 `references/browser-proof-and-signing.md` 做，核心四点：
+
+1. **先读守卫 JS** 把协议拆全（登记/挑战/签名消息格式/失败标志/指纹字段/滑块），别猜
+2. **签名放正文规则**（`java.ajax(url + ',{"headers":…}')`），不放 `header`；签名覆盖完整 `path?query`；
+   `chapterUrl` 保持 HTML 页
+3. **状态机自愈**：`browserProofRequired` → register→challenge→verify 重试（复用密钥）；
+   `403 请求无效` → 暖首页换令牌再试；`captchaRequired` → 不重试，降级 WebView/弹出浏览器
+4. **纯 ES5 实现密码学**（SHA-256/HMAC/P-256 ECDSA + RFC 6979），凭证存 `source.put` + cookie 兜底，
+   用 challenge 的 `serverTime` 校准时间戳；离线模拟服务端用 `node:crypto` 真验签
 
 ## 验证（不许跳过）
 
@@ -115,6 +135,8 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
 单站书源别一上来就学聚合源。出现下面任一情况再去翻 `references/complex-source-patterns.md`：
 
 - 要给用户**开关/选项**（模式、线路、听书音色）→ 书源变量 + `source.getVariable/setVariable` + 登录页按钮开关
+- 接口 403 带 `browserProofRequired` / 要逐请求 HMAC 签名 / 设备 ECDSA 挑战 / 滑块验证 →
+  `references/browser-proof-and-signing.md`
 - 要兼容**多个客户端**（安卓 / 源阅 / 改版 / 轻阅读）→ 先 `checkEnv()` 式能力探测，再决定用哪个 API
 - 一条线路不稳 → `host[]` 轮询 + 切线路 + 迁 cookie + toast
 - 站点必须"像浏览器"才给页面，但解析很重 → 本地 `java.ajax` 抓 HTML，POST 给后端解析
@@ -145,9 +167,14 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
 - **逐请求签名别放 `header` 规则**：`header` 的 `java` 是 BaseSource，拿不到本次请求的 URL，也不能发请求。
   放到正文/目录规则里自己 `java.ajax(url + ',{"headers":…}')`，签名必须覆盖**完整 path+查询串**。
   对应地 `chapterUrl` 别改写成接口（Legado 自己抓接口不会带签名），让它抓 HTML 页顺带续期令牌。
+- **`captchaRequired` 不要重试**：错签名、时间偏差、残缺指纹、反复试错都会把风控抬高成滑块验证；
+  收到就直接降级 WebView / 弹出浏览器让用户拖一下，别写重试循环。
+- **服务端时间可能和本机差几分钟**：签名时间戳必须用 challenge 返回的 `serverTime` 算偏移
+  （`off = serverTime*1000 - Date.now()`），时间偏差过大会被判 `browserProofRequired`。
 - **没有 WebCrypto / Java 类时**：设备证明（ECDSA P-256 挑战）和 HMAC 可以用纯 ES5 实现
   （16-bit limb + Montgomery、Jacobian 点运算、RFC 6979 确定性 k），Node 单测里与 `node:crypto` 对拍；
   `assets/legado-check.mjs` 支持 POST/body 与 `source` 变量后可直接打真站验证整条链。
+  完整套路见 `references/browser-proof-and-signing.md`。
 - **证明/指纹类校验会看环境字段**：`environment` 里 `webgl:null`、`uaData:null` 这类残缺值会被判可疑并触发滑块，
   要填一份像真实浏览器的完整指纹。
 
@@ -158,7 +185,8 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
 | `references/legado-rules.md` | 规则语法、`java` API 的真实签名、CSS/JSON/JS 能力边界、校验器与真机差异 |
 | `references/site-recon.md` | 抓包与试探的具体命令（含丢头法脚本、限速测量） |
 | `references/antibot.md` | Cloudflare/Turnstile/瑞数：识别特征、`loginUrl`+`loginCheckJs` 写法、HttpOnly 与 UA 绑定 |
-| `references/case-washai.md` | 书海阁完整复盘：接口、令牌格式、四条件守卫、Cloudflare 改造、最终规则 |
+| `references/browser-proof-and-signing.md` | 设备证明（ECDSA 挑战）+ 逐请求 HMAC 签名 + 滑块验证：守卫 JS 拆解、守卫矩阵、签名放哪、自愈状态机、纯 ES5 密码学、离线模拟/真站测试 |
+| `references/case-washai.md` | 书海阁完整复盘：接口、令牌格式、四条件守卫、Cloudflare 改造、最终规则；第 9 节为 2026-12 浏览器证明升级实录 |
 | `references/complex-source-patterns.md` | 成品源进阶模式（17 类）：书源变量当设置中心、登录入口当运维台（测速/账号卡片/清设备）、客户端能力探测、多线路 failover、发现页仪表盘、内置 HTML 页、远程设置中心、自更新、多模式（小说/听书/漫画/短剧） |
 | `references/aggregator-design.md` | "单源多站"聚合：身份三元组、后端协议、`data:` 伪 URL、统一 schema、自己搭一个最小后端 |
 | `assets/booksource.template.json` | 书源骨架 |

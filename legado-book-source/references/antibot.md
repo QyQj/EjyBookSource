@@ -9,6 +9,8 @@
 | `Server: cloudflare` 但 200 正常 | 只是 CDN，没挑战 | 能 |
 | `__jsluid` / `acw_sc__v2` / `_abck` / `bm_sz` | 瑞数 / Akamai | 基本放弃 |
 | 5 秒后自动跳转（meta refresh + JS） | 简单 JS 跳转 | 有时能，看是否只查 cookie |
+| 403 JSON `{"browserProofRequired":true,…}`，JS 有 `/browser/proof/*`、`X-Browser-Proof-*` | 设备证明 + 逐请求签名 | 能，但要用纯 JS 做 ECDSA 挑战 + HMAC 签名（见 `browser-proof-and-signing.md`） |
+| 403 JSON `{"captchaRequired":true,"captchaUrl":"…slide",…}` | 滑块验证（风控触发，登录也常见 `purpose:"login"`） | 不能自动过，要人拖滑块 → 降级 WebView / 弹出浏览器 |
 
 **先逐路径确认范围**（很多站只挡 HTML，不挡接口；有的只在「Under Attack」窗口期整站挑战）：
 
@@ -127,6 +129,21 @@ CF 若把 clearance 绑到 TLS 指纹，OkHttp 拿着有效 cookie 也会被拒�
 `BackstageWebView` 用真实 WebView 加载（能跑挑战），`onPageFinished` 里也会
 `setCookie(url)` 把 cookie 同步进 CookieStore。代价是慢（每次 1s+，还会拉起渲染进程），
 而且返回的是 WebView 渲染后的 HTML —— 接口返回 JSON 时要额外抽 `<pre>` 里的文本。
+
+## 设备证明 / 滑块验证（JSON 标志位）
+
+2026 年起不少站点把反爬从「Cloudflare 整页挑战」换成了**接口层的证明 + 签名**：
+响应仍是 403，但 body 是 JSON 标志位，不是 HTML 挑战页。识别与处理：
+
+- `browserProofRequired`：设备没登记/证明过期/签名错/时间偏。按 `references/browser-proof-and-signing.md`
+  完成 `register → challenge → verify`，再对每个 `/book/*` 请求做 HMAC 签名；证明过期重做即可（复用密钥）
+- `captchaRequired` + `captchaUrl`：风控要滑块。**不要重试**（重试只会继续被拒），直接降级：
+  隐藏 WebView 渲染章节页 → 仍不行 `startBrowserAwait(章节页, "标题", false)` 让用户拖滑块
+- 登录接口返回 `{"captchaRequired":true,"purpose":"login"}`：密码登录前也要滑块。
+  书源检测到就自动打开站点登录页（`startBrowserAwait(loginUrl, title, false)`），
+  用户在里面过滑块并登录，WebView 关闭后 cookie 同步进 CookieStore，再读 `Authorization` 保存
+- 触发风控的常见原因：指纹字段残缺（`webgl:null`/`uaData:null`）、连续错签名、缺 proof cookie 反复试、
+  请求过快。测试时每个变体用新会话、间隔 ≥1 秒
 
 ## 禁忌
 

@@ -137,6 +137,29 @@ grep -oE 'url:\s*"/[^"]*(Index|Catalog|Chapter)[^"]*"' toc.js
 | 正文全是 `<span class="xxx">` 且字体每次变 | 字体反爬，成本高 |
 | 正文是 base64/长串十六进制 | 找解密函数，`@js:` 还原 |
 | `__jsluid`、`acw_sc__v2` | 瑞数/加速乐，基本放弃 |
+| 403 body 是 JSON：`browserProofRequired` / `captchaRequired` | 设备证明/逐请求签名/滑块，见下节与 `browser-proof-and-signing.md` |
+
+## 9.5 接口签名 / 设备证明怎么拆
+
+接口 403 时先看 **body 是不是 JSON 标志位**，再下载守卫 JS（`front_guard.js`、`front_request.js`、`common.js`）：
+
+```bash
+# 1) 守卫脚本里的端点与自定义头
+grep -ohE '"/[a-z]+/(proof|captcha|renew)[^"]*"' *.js | sort -u
+grep -ohE '"X-[A-Za-z-]+"' *.js | sort | uniq -c | sort -rn
+# 2) 签名消息怎么拼（method/path/时间/nonce）、覆盖哪些路径、失败标志
+grep -n "signBookRequest\|ensureBrowserProof\|browserProofRequired\|captchaRequired\|X-Front-Retry" *.js
+```
+
+要抄下来的东西：
+
+- 登记/挑战/验证接口的 URL、body 字段、签名拼接格式（`challenge + "." + environment` 之类）
+- 每请求签名头名 + 参与签名的字符串（常见 `METHOD\npath?query\nts\nnonce`）+ 时间窗
+- 指纹 `environment` 的字段清单（UA/平台/屏幕/时区/webgl/canvas/媒体/CSS 能力）
+- 失败标志：`browserProofRequired`（重做证明）、`{"code":403,"msg":"请求无效"}`（令牌/设备失效）、
+  `captchaRequired`（滑块，别重试）
+- 测试变体：缺签名、错 secret、删/改 proof cookie、换 device cookie、删 token、时间戳 ±300s；
+  **每个变体新会话、间隔 ≥1 秒**，失败两次就换会话（避免风控升级）
 
 ## 10. 收尾自检
 
@@ -145,3 +168,4 @@ grep -oE 'url:\s*"/[^"]*(Index|Catalog|Chapter)[^"]*"' toc.js
 - [ ] 429 的间隔和恢复时间有数字
 - [ ] 目录是否分页、每页多少章有数字
 - [ ] 随便挑 3 章，正文长度和"字数"字段对得上
+- [ ] 若有设备证明/签名：签名消息格式、时间校准、失败标志、过期自愈路径都写进 README

@@ -10,8 +10,9 @@
 //
 // 选项：--no-delay（默认每次请求间隔 1.2s）、--json（结构化输出）
 //
-// 覆盖：header(@js:/JSON) · CookieJar · URL 选项 url,{json} · @css:/@json:/@js: 字段 ·
-//      ## 正则净化 · || 回退 · chapterUrl 改写 · 正文 @js:（含 java.ajax）
+// 覆盖：header(@js:/JSON) · CookieJar · URL 选项 url,{json}（GET/POST/body/headers/webView）·
+//      @css:/@json:/@js: 字段 · ## 正则净化 · || 回退 · chapterUrl 改写 · 正文 @js:（含 java.ajax、
+//      source.get/put 书源变量、cookie.getCookie/setCookie、java.randomUUID/longToast）
 // 对齐的是 Legado 3.0 的语义，不是 100% 复刻：CSS 用 bs4、JS 用 V8、没有 WebView 降级。
 
 import { execFileSync } from "node:child_process";

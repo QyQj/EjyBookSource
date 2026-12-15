@@ -275,3 +275,17 @@ java.startBrowser('data:text/html;base64,' + java.base64Encode(html), '书源教
 - 短剧/视频：`java.startBrowser(video_url, title)` 直接拉起播放器
 
 这就是"一个书源什么都能读"的代价：分支极多，维护成本高，单站书源别学。
+
+## 18. 设备证明 + 逐请求签名（纯 JS 密码学）
+
+站点把接口守卫升级成「浏览器证明 + 每请求 HMAC 签名」时的成品源写法（详见
+`references/browser-proof-and-signing.md`）：
+
+- 书源变量存设备密钥与 `requestSecret`（cookie 兜底）：`{d,x,y,s,off}`
+- 正文规则自己 `java.ajax(url + ',{"headers":…}')`：先完成 `register → challenge → verify`
+  （ECDSA P-256 签 challenge），再对每个 `/book/*` 请求带 `X-Browser-Proof-Time/Nonce/Signature`
+- 状态机自愈：`browserProofRequired` 重做证明（复用密钥）、`403 请求无效` 暖首页换令牌、
+  `captchaRequired` 不重试直接降级 WebView/浏览器
+- 密码学用纯 ES5 内联进 JSON（SHA-256/HMAC/P-256 Montgomery + Jacobian + RFC 6979），
+  同时兼容 Rhino（无 WebCrypto）与 iOS 源阅（无 Java 类）
+- `chapterUrl` 保持 HTML 页（顺带续期短命令牌），不直连接口——签名只能由正文规则带
