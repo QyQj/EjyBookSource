@@ -1,7 +1,7 @@
 # 案例复盘：书海阁 book.washai.net
 
 一个"正文完全不在 HTML 里"的典型站点。整个过程分成侦察、写规则、验证、修复四段，
-最终产物是 `QyQj/shuhaige-sourceread` 仓库里的 `booksource.json`。
+最终产物是本仓库的 `shuhaige/shuhaige.json`（早期版本在已删除的 `QyQj/shuhaige-sourceread` 仓库里）。
 
 ## 1. 表象
 

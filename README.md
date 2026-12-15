@@ -1,67 +1,64 @@
 # EjyBookSource
 
-Legado (阅读 3.0) 书源仓库。
+本仓库发布 Legado 书源制作技能 **legado-book-source**，并附带一个示例书源目录 `shuhaige/`。
 
-## 书源列表
+## legado-book-source
 
-| 名称 | 文件 | Raw 订阅链接 |
+给定一个小说 / 漫画站点，分析它的正文是怎么来的，并产出能用的 Legado（阅读 3.0）书源；
+也用来修一个「搜索能出、正文是空」的坏书源。要求产出**本地可复现的验证证据**，而不是"看着像能用"。
+
+### 覆盖场景
+
+| 类型 | 判定 | 做法 |
 | --- | --- | --- |
-| 书海阁 (`book.washai.net`) | `shuhaige.json` | https://raw.githubusercontent.com/QyQj/EjyBookSource/main/shuhaige.json |
+| A 直出 | 章节页 HTML 里有正文 | 纯 `@css:` |
+| B XHR/接口 | 容器是空壳，JS 里有 `fetch`/`$.ajax` | 接口地址 + `@js:` 取 JSON |
+| B+ 设备证明/签名 | `browserProofRequired`、`X-Browser-Proof-*`、`/browser/proof/*` | 纯 JS ECDSA 挑战 + 逐请求 HMAC 签名 + 自愈状态机 |
+| C 加密/混淆 | base64/密文/字体反爬 | `@js:` 解密 |
+| D 需登录 | 401/1001、VIP | 登录脚本 + CookieJar + 请求头 |
+| E 人机验证 | Cloudflare/Turnstile/瑞数/滑块 | `loginUrl` + 浏览器降级，人工过一次 |
 
-## 书海阁（book.washai.net）
+此外还包括：令牌与守卫矩阵、限速测量、目录分页、阅读记录上报、登录表单（自标签开关/诊断/网页登录）、
+多客户端兼容、书源变量、复杂源模式（多线路、发现页仪表盘、设置中心、自更新等）与单源多站聚合协议。
 
-正文不在章节 HTML 里，而是页面加载后由 JS 调用 `/book/queryReadPage` 接口拿 JSON。
+### 目录结构
 
-2026-12-14 站点升级了请求校验，现在取正文需要三层条件，书源都已用纯 JS 规则实现
-（不依赖 WebCrypto / Java 类，Android Legado 和 iOS 源阅都能跑）：
+```
+legado-book-source/
+  SKILL.md                         # 技能入口：判类型 → 侦察 → 写规则 → 验证 → 交付
+  references/
+    legado-rules.md                # Legado 规则语法、java API、CookieJar、校验器与真机差异
+    site-recon.md                  # 抓包/丢头法/令牌三问/限速/签名拆解命令
+    antibot.md                     # Cloudflare/Turnstile/瑞数/滑块与设备证明的识别与降级
+    browser-proof-and-signing.md   # 设备证明 + 逐请求签名 + 纯 ES5 密码学完整打法
+    case-washai.md                 # 书海阁完整复盘（含 2026-12 浏览器证明升级实录）
+    complex-source-patterns.md     # 成品源进阶模式 18 类
+    aggregator-design.md           # 单源多站聚合协议与最小后端
+  assets/
+    booksource.template.json       # 书源骨架
+    legado-check.mjs               # 本地校验器（真实请求 + @js:/@css:/@json: 求值）
+    css_eval.py                    # bs4 CSS 求值器
+shuhaige/                          # 示例书源（shuhaige.json）及其说明
+```
 
-1. **令牌** `novel_browser_token`（`v2.*`，10 分钟）：访问任意 HTML 页面下发/续期；
-   请求要带同名 Cookie、`X-Browser-Token` 头、`X-Requested-With: XMLHttpRequest` 和本站 `Referer`
-2. **浏览器证明（browser proof）**：
-   - 书源首次运行时生成设备密钥（ECDSA P-256）和 `requestSecret`，存在书源变量里（cookie 兜底）
-   - `POST /browser/proof/register` 登记公钥 → `GET /browser/proof/challenge` 取 challenge（顺带校准服务器时间）
-     → `POST /browser/proof/verify` 提交 `ECDSA(challenge + "." + environment)` 签名，拿到 `novel_front_proof`（30 分钟）
-3. **逐请求 HMAC 签名**：每个 `/book/*` 请求带
-   `X-Browser-Proof-Time` / `X-Browser-Proof-Nonce` / `X-Browser-Proof-Signature`
-   （`HMAC-SHA256(requestSecret, "GET\n路径?查询\ntimestamp\nnonce")`，Base64URL）
+### 使用方式
 
-证明失效时正文规则会自动重做证明并重试；令牌过期会先访问首页续期再重试。
+1. 把 `legado-book-source/` 放到技能目录（例如 `~/.dsh/skills/legado-book-source/`），让 agent 加载
+   `SKILL.md`；或在对话里直接按 `SKILL.md` 的流程执行。
+2. 校验器依赖 `node`（≥18）、`curl`、`python` + `beautifulsoup4`，直接打真实站点跑规则：
 
-### 滑块安全验证
+```bash
+node legado-book-source/assets/legado-check.mjs booksource.json search "关键词"
+node legado-book-source/assets/legado-check.mjs booksource.json info   <书籍URL>
+node legado-book-source/assets/legado-check.mjs booksource.json toc    <目录URL>
+node legado-book-source/assets/legado-check.mjs booksource.json all    <书籍URL>   # 详情→目录→正文
+node legado-book-source/assets/legado-check.mjs booksource.json from   <书籍URL> --index 3
+```
 
-站点在风险较高时会要求完成滑块验证（`captchaRequired`，接口返回 `captchaUrl: /browser/captcha/slide`）。
-脚本没法自动拖滑块，遇到时会：
+合格线：各阶段 `✓ 200`，章节数与站点一致，正文长度对得上，`--json` 能拿到结构化结果。
 
-- 先尝试隐藏 WebView 渲染章节页（页面自己的 JS 会跑证明）
-- 仍不行就弹出浏览器页面，用户拖动滑块完成验证后返回，书源直接从 DOM 取正文
+### 交付物
 
-### 登录
-
-书源菜单 →「登录」是一个表单：邮箱/用户名 + 密码 + 记住登录。
-
-站点现在**密码登录前必须先过滑块验证**，所以点「登录」提交后会收到 `captchaRequired`，
-书源会自动打开「网页登录」页：在页面里完成滑块验证并登录，返回后书源会读取
-`Authorization` cookie 并保存为登录请求头，之后每个请求都会带 `Authorization: <JWT>`。
-
-- 表单里的「网页登录」按钮也可以直接打开站点登录页
-- 登录/退出都有 `【书海阁】` 前缀的长提示；登录成功会再查一次 `/user/userinfo` 确认昵称
-- 表单里自带「登录」按钮：客户端底部确认按钮不传表单值时就点它
-- 「诊断」按钮会打出脚本实际拿到的字段名和值（密码打码）以及 token / 阅读凭证状态
-- 详情页简介末尾会显示 `✅ 已登录` / `⚠️ 未登录`，一眼确认凭证状态
-- 「记住登录」是自标签按钮：标题 `☑ 记住登录` / `☐ 记住登录` 随状态变化
-- 所有按钮带 `style.layout_flexBasisPercent=0.4`，渲染成带按压反馈的按钮
-
-### 阅读记录
-
-站点章节页打开时会 `POST /user/addReadHistory {bookId, preContentId}`（`preContentId` 是上一章 id，
-和网页端一致）。书源在从接口拿到正文后跟着上报一次，前提是已登录；未登录不报。
-这样账号里的「阅读历史」就会随阅读更新。
-
-### 注意
-
-- 令牌 10 分钟过期：章节 HTML 页请求会顺带续期，正文规则里也有自愈重试
-- 浏览器证明 30 分钟过期：正文规则收到 `browserProofRequired` 会自动重新证明
-- 限速约 1 次/秒，连续快速翻页可能 `429`
-- 滑块验证可能需要用户手动过一次；过完后 30 分钟内一般不再要求
-- `cf_clearance` / `novel_browser_device` 等 cookie 都靠 CookieJar 保存，不要关闭 `enabledCookieJar`
-- 登录凭证过期后重新走一次网页登录即可
+- `booksource.json`（Legado 书源数组）
+- `README.md`：站点接口事实表 + 规则原理 + 已知限制 + 可复跑的回归命令
+- 验证证据：离线单测（模拟 Legado + 模拟服务端验签）与真站校验结果
