@@ -138,8 +138,18 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
 - **Rhino 只认 ES5**：`let`/箭头函数/模板串在真机会直接报错，但 V8 校验器发现不了。
 - **人机验证不要硬刚**：Cloudflare 托管质询只能靠真实浏览器拿 `cf_clearance`；
   用 `loginUrl` + `loginCheckJs` 让用户过一次，别在规则里解 JS 挑战。
+  滑块验证（`captchaRequired` / `/browser/captcha/slide`）同理：降级 WebView 或弹出浏览器让用户拖，
+  不要试图在规则里解图。
 - **`cf_clearance` 绑 IP+UA**：书源 `header` 的 UA 就是登录 WebView 的 UA（Legado 会自动同步），
   别在打开登录页后再换 UA，否则 clearance 立刻失效。
+- **逐请求签名别放 `header` 规则**：`header` 的 `java` 是 BaseSource，拿不到本次请求的 URL，也不能发请求。
+  放到正文/目录规则里自己 `java.ajax(url + ',{"headers":…}')`，签名必须覆盖**完整 path+查询串**。
+  对应地 `chapterUrl` 别改写成接口（Legado 自己抓接口不会带签名），让它抓 HTML 页顺带续期令牌。
+- **没有 WebCrypto / Java 类时**：设备证明（ECDSA P-256 挑战）和 HMAC 可以用纯 ES5 实现
+  （16-bit limb + Montgomery、Jacobian 点运算、RFC 6979 确定性 k），Node 单测里与 `node:crypto` 对拍；
+  `assets/legado-check.mjs` 支持 POST/body 与 `source` 变量后可直接打真站验证整条链。
+- **证明/指纹类校验会看环境字段**：`environment` 里 `webgl:null`、`uaData:null` 这类残缺值会被判可疑并触发滑块，
+  要填一份像真实浏览器的完整指纹。
 
 ## 参考
 

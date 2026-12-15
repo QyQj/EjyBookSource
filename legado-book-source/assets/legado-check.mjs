@@ -15,6 +15,7 @@
 // 对齐的是 Legado 3.0 的语义，不是 100% 复刻：CSS 用 bs4、JS 用 V8、没有 WebView 降级。
 
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,6 +66,15 @@ class Jar {
   get(url) {
     return this.db.get(host(url)) || "";
   }
+  getCookie(url) {
+    return this.get(url);
+  }
+  setCookie(url, cookieLine) {
+    // Legado 的 cookie.setCookie / CookieStore.replaceCookie：整条替换该域 cookie
+    const d = host(url);
+    if (!cookieLine) this.db.delete(d);
+    else this.db.set(d, String(cookieLine));
+  }
   getKey(url, key) {
     for (const part of (this.get(url) || "").split(";")) {
       const i = part.indexOf("=");
@@ -111,6 +121,14 @@ let source;
 let jar = new Jar();
 let headerRule = "";
 let cache = { header: null };
+const sourceVars = new Map();
+const sourceStub = {
+  get: (k) => sourceVars.get(k) || "",
+  put: (k, v) => { sourceVars.set(k, String(v)); return String(v); },
+  putLoginHeader: () => {},
+  removeLoginHeader: () => {},
+  getLoginInfo: () => "",
+};
 
 const log = [];
 
@@ -140,11 +158,17 @@ function evalHeader() {
   return h;
 }
 
-/** 真实发 GET，返回 {status, body, ms, url, headers, setCookies} */
+/** 真实发请求，返回 {status, body, ms, url, headers, setCookies} */
 function fetchUrl(ruleUrl) {
-  pace();
   const { url, option } = splitOption(ruleUrl);
+  const method = String((option && option.method) || "GET").toUpperCase();
+  const reqBody = option && option.body != null ? String(option.body) : null;
   const headers = { "User-Agent": UA, ...evalHeader(), ...((option && option.headers) || {}) };
+  if (option && (option.webView || String(option.webView) === "true")) {
+    // 校验器没有 WebView，只能返回空 body 让规则走后续兜底
+    return { status: 0, body: "", ms: 0, url, headers, setCookies: [], webView: true };
+  }
+  pace();
   const dbCookie = jar.get(url);
   if (dbCookie) {
     const map = new Map();
@@ -163,7 +187,9 @@ function fetchUrl(ruleUrl) {
   const hf = path.join(dir, "h");
   const bf = path.join(dir, "b");
   const args = ["-sS", "-L", "--compressed", "-D", hf, "-o", bf];
+  if (method !== "GET") args.push("-X", method);
   for (const [k, v] of Object.entries(headers)) if (v != null) args.push("-H", `${k}: ${v}`);
+  if (reqBody != null) args.push("--data-binary", reqBody);
   args.push(url);
 
   let body = "";
@@ -256,8 +282,12 @@ function jsContext(extra) {
     put: () => "",
     getVar: () => "",
     log: (m) => log.push(String(m)),
+    toast: (m) => log.push(String(m)),
+    longToast: (m) => log.push(String(m)),
+    randomUUID: () => crypto.randomUUID(),
+    startBrowserAwait: () => ({ body: "" }),
   };
-  return vm.createContext({ java: api, cookie: jar, JSON, console, ...extra });
+  return vm.createContext({ java: api, cookie: jar, source: sourceStub, JSON, console, ...extra });
 }
 
 /** 求一个字段规则，返回字符串 */

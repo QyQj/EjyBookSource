@@ -154,3 +154,61 @@ html;
 6. `header` 用 `@js:` 从 CookieJar 取令牌拼头（**不要硬编码**）
 7. `content` 用 `@js:`：先解析 `src`，失败再刷新重试
 8. 用 `assets/legado-check.mjs` 跑通四个阶段，把数字写进 README
+
+## 9. 2026-12-14 升级：浏览器证明 + 请求签名 + 滑块验证
+
+旧版四条件（token cookie + `X-Browser-Token` + XHR 头 + Referer）全部失效：
+
+```
+403 {"browserProofRequired":true,"code":403,"msg":"需要浏览器验证"}
+```
+
+### 新增了什么（`front_guard.js` / `front_request.js`）
+
+- 令牌升级为 `novel_browser_token=v2.…`，`Max-Age=600`（10 分钟）；另有 `novel_browser_device`（HttpOnly, 180 天）
+- **浏览器证明**：
+  1. `POST /browser/proof/register` `{publicKey:{kty:"EC",crv:"P-256",x,y}, requestSecret}`（requestSecret 为 base64url 32 字节）
+  2. `GET /browser/proof/challenge` → `{challenge, serverTime}`
+  3. `POST /browser/proof/verify` `{challenge, environment, signature}`
+     - `environment` = `base64url(JSON.stringify(指纹))`（UA/平台/语言/屏幕/时区/webgl/canvas/媒体/CSS 能力…）
+     - `signature` = `base64url(ECDSA-P256-SHA256(challenge + "." + environment))`，raw `r||s`
+     - 成功 `Set-Cookie: novel_front_proof=v1.…; Max-Age=1800`
+     - **指纹字段给 null/缺失会直接触发滑块验证**（`webgl:null`、`uaData:null` 实测触发）
+- **逐请求签名**（只对 `/book` 或 `/book/*`，通过 `FrontRequest` 发出的 XHR）：
+  - `X-Browser-Proof-Time`（Unix 秒，需贴近服务端时间，`challenge.serverTime` 可校准）
+  - `X-Browser-Proof-Nonce`（base64url 18 字节随机）
+  - `X-Browser-Proof-Signature` = `base64url(HMAC-SHA256(requestSecret, METHOD\npathWithQuery\ntime\nnonce))`
+- **滑块验证**：`GET /browser/captcha/slide` + `POST /browser/captcha/slide/verify`（`{id,x,y,durationMs,bookId,purpose,points}`）
+  - 证明校验时可能要求（`purpose` 为空）；**密码登录现在必须过滑块**（`purpose:"login"`），
+    登录页先弹滑块再 `POST /user/login`
+- 失败响应：缺 token → `{"code":403,"msg":"请求无效"}`；缺/错签名/时间偏差 → `browserProofRequired`；
+  风险高 → `captchaRequired`
+
+### 书源怎么改的
+
+- **签名不能放 `header` 规则**：`header` 的 `java` 是 BaseSource，拿不到本次请求 URL，也不能发请求。
+  改为 `ruleContent.content` 里用 `java.ajax(接口, {headers})` 自己发并带签名头
+- **`chapterUrl` 改回 HTML 页**（不再改写成接口）：Legado 抓 `chapterUrl` 时用全局 header（无签名），
+  打接口只会吃 403 且可能抬高风控；抓章节 HTML 页 200 且顺带续期 token
+- **纯 JS 密码学**（`crypto.js`，ES5）：
+  - SHA-256 / HMAC-SHA256 / Base64URL / UTF-8
+  - P-256：16×16-bit limb + Montgomery 乘法，Jacobian 点双倍/混合加，RFC 6979 确定性 k，raw `r||s`
+  - 原因：Rhino 没有 WebCrypto；iOS 源阅没有 Java 类。`Packages.java.security` 只在 Android Legado 可用，不能当唯一路径
+  - 设备密钥 + requestSecret 存书源变量 `washai_proof`（cookie 兜底）
+- **自愈状态机**（正文规则 `fetchApi`）：
+  - 无凭证 → 调接口吃 `browserProofRequired` → `register → challenge → verify` → 重试（实测可过）
+  - 证明过期（`novel_front_proof` 30 分钟）→ 同样走 `browserProofRequired` 重做，**复用原密钥**
+  - token 过期（删 token cookie）→ `{"code":403,"msg":"请求无效"}` → `GET /` 暖 token → 重试成功
+  - 时间偏差 → 也是 `browserProofRequired`，重做证明时会用新的 `serverTime` 重算偏移
+  - `captchaRequired` → 降级 `webView:true` 抠 DOM → 再不行 `startBrowserAwait(页, 标题, false)` 让用户拖滑块
+- **登录**：`login()` POST `/user/login` 收到 `captchaRequired` 就自动调 `webLogin()` 打开站点登录页；
+  WebView 关闭后 Legado 把 cookie 同步回 CookieStore，读 `Authorization` 再 `saveToken()`
+
+### 实测数字（2026-12-15）
+
+- 首次阅读：章节页 200 → 接口 403 → register 200 → challenge 200 → verify 200 → 接口 200（5347 字符）
+- 再次阅读：章节页 + 接口各 1 次（只打 1 次接口）
+- 删 `novel_front_proof` 模拟过期：接口 403 → register/challenge/verify → 接口 200（密钥复用）
+- 纯 JS 签名在 Node 里约 0.2s/次；Rhino 解释执行会慢一个量级，只在首次/每 30 分钟发生
+- `assets/legado-check.mjs` 已补上 POST/body、`source` 变量、`cookie.getCookie/setCookie`、`java.randomUUID/longToast`
+  等模拟，`all` 四阶段可跑通
