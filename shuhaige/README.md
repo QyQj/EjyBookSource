@@ -66,6 +66,9 @@ Legado 3.0 书源。正文不在章节 HTML 里，而是页面加载后由 JS �
 - 书源不自动解滑块：`captchaRequired` 时降级到隐藏 WebView / 弹出浏览器。弹出页面（WebView）里通常已有新的设备 cookie
   和页面自己的证明，所以**往往不需要拖滑块、页面直接就能读**；用户返回后 WebView 的 cookie 会同步回 CookieStore，
   书源会用同步后的 cookie 再调一次接口拿干净的 `contentHtml`（见第 3 节）
+- 源阅等客户端可能**不回传 WebView cookie**：此时返回后仍是风控，书源会清掉本地 `novel_browser_device` /
+  `novel_front_proof` cookie，访问首页拿新设备，再用原密钥重新证明并重试（真站验证可恢复正文）。
+  这是“弹出页面已经完成验证/可以直接读”之后的凭证对齐，不是跳过验证
 
 ### 阅读会话（readSession）与阅读心跳（`/user/activity/pulse`）
 

@@ -199,6 +199,9 @@ for (var attempt = 0; attempt < 7; attempt++) {
    → 页面自己的 JS 完成证明后**没有滑块、直接就能读**。利用这一点：弹出浏览器返回后，WebView 的 cookie 已同步回
    CookieStore，书源直接用**原密钥**再 `fetchApi()` 一次（会按新设备 `register → challenge → verify`），
    就能拿到干净的 `contentHtml`，不依赖 DOM 抠取是否成功
+8. **有的客户端（如源阅）不回传 WebView cookie**：返回后仍被风控；此时在用户已在弹出页面完成验证/可直接读的前提下，
+   清掉本地 `novel_browser_device` / `novel_front_proof` cookie → 访问首页拿新设备 → 用原密钥重 proof → 重试接口。
+   这是把本地凭证与已验证的浏览器会话对齐，不是跳过验证；真站实测恢复正文
 
 ## 4. 纯 JS 密码学（没有 WebCrypto / Java 类时）
 

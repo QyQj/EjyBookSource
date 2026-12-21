@@ -268,6 +268,9 @@ html;
   CookieStore；书源用**原密钥**再调一次 `fetchApi()`（新设备 → `browserProofRequired` → 重新登记/证明 → 200），
   不依赖 DOM 抠取也能拿到干净的 `contentHtml`（实测：换设备 cookie 后原密钥重 proof → 接口 200，5340 字符）
 - 文案也改成“当前请求被站点风控拦截，正在打开页面…”而不是“需要完成滑块安全验证”，避免用户找滑块
+- 用户反馈“过了验证仍提示被风控、但再打开页面就能读”：源阅不回传 WebView cookie。
+  书源在弹出页面返回后先按常规重试；仍风控时清掉本地 `novel_browser_device`/`novel_front_proof`，
+  访问首页拿新设备，用原密钥重新 `register → challenge → verify`，再调接口拿到正文（真站 live 验证：5347 字符）
 
 ### 实测数字（2026-12-21）
 

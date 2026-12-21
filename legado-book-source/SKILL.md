@@ -190,6 +190,8 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
   按正常阅读节奏不会触发，触发就走浏览器降级。风控标记常绑在设备 cookie 上（同设备重 proof/换密钥都不解除），
   而 WebView 打开页面时往往拿到新设备 cookie、没有滑块直接可读；返回后 cookie 同步回 CookieStore，
   用原密钥按新设备重 proof 再调接口即可恢复直连（`references/browser-proof-and-signing.md` 3.6）。
+  有的客户端不回传 WebView cookie：在用户已完成弹出页面验证后，清本地设备/证明 cookie、访问首页拿新设备、
+  用原密钥重 proof 再试（凭证对齐，不是跳过验证）。
 
 ## 参考
 
