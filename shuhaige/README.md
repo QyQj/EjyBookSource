@@ -9,8 +9,11 @@ Legado 3.0 书源。正文不在章节 HTML 里，而是页面加载后由 JS �
 
 > 2026-12-14 站点升级：令牌升级为 `v2`（10 分钟），并新增 **browser proof**（设备密钥 + ECDSA 挑战）
 > 与**逐请求 HMAC 签名**；登录前和风险较高时还要求**滑块安全验证**。旧版「四条件直接调接口」已全部 403。
+>
+> 2026-12-18 再次升级：正文接口新增**阅读会话** `X-Read-Session`（来自章节页 bootstrap 的 `readSession`）
+> 与**阅读心跳**（`/user/activity/pulse`）。缺会话返回 `readSessionRequired`，心跳过期返回 `readHeartbeatRequired`。
 
-## 站点接口与协议事实（2026-12-15 逆向结果）
+## 站点接口与协议事实（2026-12-21 逆向结果）
 
 | 项 | 值 |
 | --- | --- |
@@ -21,11 +24,14 @@ Legado 3.0 书源。正文不在章节 HTML 里，而是页面加载后由 JS �
 | 设备 cookie | `novel_browser_device`（HttpOnly，180 天）、`novel_presence_device_id`（1 年） |
 | 接口必带（基础） | `Cookie: novel_browser_token=…` + `X-Browser-Token: …`（同值）+ `X-Requested-With: XMLHttpRequest` + 本站 `Referer` |
 | 接口必带（证明） | `novel_front_proof` cookie + `X-Browser-Proof-Time` / `X-Browser-Proof-Nonce` / `X-Browser-Proof-Signature` |
+| 接口必带（阅读会话） | `X-Read-Session: <readSession>`（章节页 `<script id="readPageBootstrap">` JSON 里的 `readSession`，`v1.<ts>.<hex>.<bookId>.<sig>`） |
 | 缺 token | `403 {"code":403,"msg":"请求无效"}` |
 | 缺/错证明签名 | `403 {"browserProofRequired":true,"code":403,"msg":"需要浏览器验证"}` |
+| 缺/旧阅读会话 | `403 {"code":403,"msg":"页面阅读会话已失效，请刷新页面","readSessionRequired":true}` |
+| 需要阅读心跳 | `403 {"code":403,"msg":"需要继续阅读","readHeartbeatRequired":true}` |
 | 需要滑块 | `403 {"captchaRequired":true,"captchaUrl":"/browser/captcha/slide",...}`（`purpose` 可能是 `login`） |
 | 阅读授权 | 章节 HTML 页 / 接口成功时下发 `novel_read_grant`（HttpOnly，15 分钟） |
-| 搜索 / 发现 / 详情 / 目录 | 普通服务端渲染 HTML，CSS 规则直接取，不需要证明 |
+| 搜索 / 发现 / 详情 / 目录 | 普通服务端渲染 HTML，CSS 规则直接取，不需要证明/会话 |
 
 ### 令牌（`novel_browser_token` v2）
 
@@ -58,12 +64,29 @@ Legado 3.0 书源。正文不在章节 HTML 里，而是页面加载后由 JS �
 - 通过后重试 `/browser/proof/verify`（或登录请求）
 - 书源不自动解滑块：需要时降级到 WebView / 弹出浏览器让用户拖一下
 
+### 阅读会话（readSession）与阅读心跳（`/user/activity/pulse`）
+
+- 章节 HTML 页的 `<script type="application/json" id="readPageBootstrap">` 里带 `readSession`：
+  `v1.<签发时间戳>.<32位hex>.<bookId>.<签名>`，与书绑定；**每次打开章节页都会签发新的**
+- 调 `/book/queryReadPage` 时必须带 `X-Read-Session: <readSession>`，否则 `403 readSessionRequired`
+- 使用旧会话（已经打开过更新的章节页、却拿旧 `readSession` 调接口）会被直接判 `captchaRequired`，
+  所以**永远用最近一次章节页里的 `readSession`**
+- 站点用 `reading_tracker.js` 每 ~90 秒向 `POST /user/activity/pulse` 上报阅读时长（JSON，带 `X-Browser-Token` +
+  `X-Requested-With`，不走 `/book/*` 所以不需要证明签名）。接口返回 `readHeartbeatRequired` 时，
+  页面会先 flush 一次心跳（`eventType: "active"`）再重试接口
+- 关键坑：**章节页请求不能带 `X-Requested-With: XMLHttpRequest`**——站点把它当 XHR，bootstrap 里就不下发
+  `readSession`（表现为页面有 `readPageBootstrap` 但没有 `readSession` 字段）。所以全局 `header` 不要放这个头，
+  只在接口/证明/心跳这些真正的 XHR 里加
+- 风控：短时间内连续读多章（例如几秒内 2~4 章）会直接触发 `captchaRequired`，正常阅读速度不会
+
 ### 失败响应与自愈
 
 | 响应 | 含义 | 书源动作 |
 | --- | --- | --- |
 | `code==200 && data` | 成功 | 返回 `contentHtml` |
 | `browserProofRequired` | 证明缺失/过期/签名错/时间偏 | 自动 `register → challenge → verify` 后重试（复用密钥） |
+| `readSessionRequired` | 阅读会话缺失/过期/被新页面顶掉 | 重新抓章节页取新 `readSession` 后重试一次 |
+| `readHeartbeatRequired` | 需要阅读心跳 | `POST /user/activity/pulse` 补报一次后重试（`start` → `active`，seq 递增） |
 | `{"code":403,"msg":"请求无效"}` | token 过期或设备 cookie 失效 | 先 `GET /` 暖 token 重试；仍失败再重做证明 |
 | `captchaRequired` | 风控要滑块 | 不重试，降级隐藏 WebView / 弹出浏览器取 DOM |
 | `429` | 限速 | 提示，不连续重试 |
@@ -74,12 +97,13 @@ Legado 3.0 书源。正文不在章节 HTML 里，而是页面加载后由 JS �
 
 每次请求前读 cookie 里的令牌，拼成请求头：
 
-- 有令牌：带 `X-Browser-Token` / `X-Requested-With` / `Cookie: novel_browser_token=…`
+- 有令牌：带 `X-Browser-Token` / `Cookie: novel_browser_token=…`（**不带 `X-Requested-With`**，见上文阅读会话的坑）
 - 有 `Authorization` cookie：带 `Authorization` 头
 - 全局 `Accept` 固定含 `text/html`，保证首页/目录/详情/章节页这些请求顺带把令牌续上
 
 `header` 里的 `java` 是 BaseSource，**没有 ajax**，所以这里只读 cookie、不发网络请求；
 它也不知道本次请求的 URL，所以**签名不放在 header 里**，而是由正文规则自己发接口请求。
+`X-Requested-With: XMLHttpRequest` 只由正文规则在接口/证明/心跳请求里显式添加。
 
 ### 2. 章节地址（`ruleToc.chapterUrl`）
 
@@ -96,17 +120,21 @@ TOC 里是相对章节链接，用 `##正则##替换` 改写成绝对 HTML 地�
 ### 3. 正文（`ruleContent.content` = `@js:`）
 
 1. `src` 若本身已是 `code==200` 的接口 JSON，直接返回 `contentHtml`（快路径）
-2. 否则从 URL 正则取 `bookId`/`bookIndexId`，`fetchApi()`：
+2. 从 `src`（章节 HTML）的 `readPageBootstrap` JSON 里解析 `readSession`；
+   拿不到（例如旧目录缓存里 `chapterUrl` 还是接口地址）就先 `GET` 一次章节页取新会话（顺带续 token）
+3. 从 URL 正则取 `bookId`/`bookIndexId`，`fetchApi()`：
    - 没 token 先 `GET /` 暖一个（`Accept: text/html`）
-   - 有凭证就按 `proofHeaders()` 算 HMAC 签名头，带 `Referer` 调接口
+   - 有凭证就按 `proofHeaders()` 算 HMAC 签名头，带 `X-Read-Session`、`Referer` 调接口
    - `browserProofRequired` → `ensureProof()`（登记 → challenge → ECDSA 签名 → verify）后重试
+   - `readSessionRequired` → 重新抓章节页换新 `readSession` 后重试一次
+   - `readHeartbeatRequired` → `sendPulse()` 向 `/user/activity/pulse` 补报阅读心跳（状态存 `washai_pulse`）后重试一次
    - `{"code":403,"msg":"请求无效"}`（token 过期）→ 暖 token 后重试；仍失败再重做证明
    - `captchaRequired` → 返回标记，走浏览器降级
-3. 凭证存书源变量 `washai_proof`：`{d(hex), x, y, s(base64url), off(服务器时间偏移ms)}`；
-   写不进书源变量时存 cookie `washai_proof`（URL 编码 JSON）
-4. 浏览器降级：`java.ajax(章节页 + ',{"webView":true}')` 抠 `readChapterAppendBody` DOM；
+4. 凭证存书源变量 `washai_proof`：`{d(hex), x, y, s(base64url), off(服务器时间偏移ms)}`；
+   写不进书源变量时存 cookie `washai_proof`（URL 编码 JSON）；心跳会话存 `washai_pulse`
+5. 浏览器降级：`java.ajax(章节页 + ',{"webView":true}')` 抠 `readChapterAppendBody` DOM；
    再不行 `java.startBrowserAwait(章节页, "书海阁：完成验证后返回", false)` 让用户过滑块
-5. 从接口拿到正文且有 `preBookIndexId` 且已登录 → `POST /user/addReadHistory` 上报阅读记录
+6. 从接口拿到正文且有 `preBookIndexId` 且已登录 → `POST /user/addReadHistory` 上报阅读记录
 
 ### 4. 纯 JS 密码学
 
@@ -156,7 +184,10 @@ Rhino 没有 WebCrypto，iOS 源阅没有 Java 类，所以整条链用纯 ES5 �
 
 - 令牌 10 分钟过期：章节 HTML 页请求会续期，正文规则里还有暖 token + 重试兜底
 - 浏览器证明 30 分钟过期：收到 `browserProofRequired` 自动重做；首次证明会生成密钥并做一次 ECDSA 签名（Rhino 下可能有秒级耗时）
-- 滑块验证：无法自动解，只能降级到 WebView / 弹出浏览器让用户手动过一次
+- 阅读会话：每次打开章节页都会换新 `readSession`；旧会话会 `readSessionRequired` 或直接触发滑块
+- 阅读心跳：接口要 `readHeartbeatRequired` 时自动补报一次 pulse；正常单章阅读一般用不到
+- 滑块验证：无法自动解，只能降级到 WebView / 弹出浏览器让用户手动过一次；
+  短时间内连续批量读多章（几秒 2~4 章）会被风控要求滑块，正常阅读速度不会
 - 站点限速约 1 次/秒，连续快速翻页可能 `429`
 - VIP 章节若出现：接口返回 `needBuy: true` 且不给正文
 - 设备密钥存在书源变量/cookie 里，换设备或清数据会重新登记一个设备（`novel_browser_device`）

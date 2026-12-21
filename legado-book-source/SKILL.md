@@ -95,6 +95,10 @@ description: 给定一个小说/漫画站点，分析它的正文是怎么来的
    `403 请求无效` → 暖首页换令牌再试；`captchaRequired` → 不重试，降级 WebView/弹出浏览器
 4. **纯 ES5 实现密码学**（SHA-256/HMAC/P-256 ECDSA + RFC 6979），凭证存 `source.put` + cookie 兜底，
    用 challenge 的 `serverTime` 校准时间戳；离线模拟服务端用 `node:crypto` 真验签
+5. **若还有阅读会话/心跳**（`readSessionRequired` / `readHeartbeatRequired`、`X-Read-Session`、`/user/activity/pulse`）：
+   章节页 SSR 数据里的 `readSession` 随接口带；**全局 `header` 别放 `X-Requested-With`**（站点用它区分导航/XHR，
+   带在章节页上就不下发会话令牌）；会话失效重抓章节页、心跳缺失补报 pulse（详见
+   `references/browser-proof-and-signing.md` 3.6）
 
 ## 验证（不许跳过）
 
@@ -177,6 +181,13 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
   完整套路见 `references/browser-proof-and-signing.md`。
 - **证明/指纹类校验会看环境字段**：`environment` 里 `webgl:null`、`uaData:null` 这类残缺值会被判可疑并触发滑块，
   要填一份像真实浏览器的完整指纹。
+- **全局 `header` 别放 `X-Requested-With: XMLHttpRequest`**：不少站用这个头区分「页面导航」和「XHR」，
+  带在章节页/详情页上会改变返回内容（书海阁：章节页带它就不在 SSR 数据里下发 `readSession`）。
+  XHR 专用头只在该是 XHR 的请求（接口/证明/心跳/登录 POST）里由规则显式加。
+- **SSR 会话令牌（`readSession` 之类）每次开页都换新**：永远用最近一次章节页里的值；拿旧会话调接口
+  可能被拒（`readSessionRequired`）甚至直接触发滑块；旧目录缓存指向接口时先抓一次章节页取会话。
+- **短时间连续读多章会触发滑块风控**：这是按阅读速度/章节数判的，不要伪造心跳时长去绕；
+  按正常阅读节奏不会触发，触发就走浏览器降级。
 
 ## 参考
 

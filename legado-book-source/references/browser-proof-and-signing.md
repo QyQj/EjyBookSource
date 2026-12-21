@@ -105,15 +105,29 @@ var raw = java.ajax(BASE + path + "," + JSON.stringify({ headers: h }));
 ### 3.4 自愈状态机（正文规则核心）
 
 ```js
-for (var attempt = 0; attempt < 5; attempt++) {
+for (var attempt = 0; attempt < 7; attempt++) {
     if (!tok()) warm();                       // GET / + Accept:text/html → 续 10 分钟令牌
     var c = readCreds();
     var h = baseHeaders({ Accept: "application/json,…", Referer: chapterUrl });
     if (c) h = merge(h, proofHeaders("GET", path, c));
+    if (session) h["X-Read-Session"] = session;   // 阅读会话（若有，见 3.6）
     var raw = java.ajax(BASE + path + "," + JSON.stringify({ headers: h }));
     var j = jsonParse(raw);
     if (j && j.code == 200 && j.data) return { data: j.data };
     if (j && j.captchaRequired) return { captcha: true };      // 不再重试
+    if (j && j.readSessionRequired) {           // 重抓章节页换新会话
+        if (resessioned) return {};
+        resessioned = true;
+        session = fetchReadSession(bid, iid);
+        if (!session) return {};
+        continue;
+    }
+    if (j && j.readHeartbeatRequired) {         // 补报一次阅读心跳
+        if (pulsed) return {};
+        pulsed = true;
+        sendPulse(bid, iid);
+        continue;
+    }
     if (j && j.browserProofRequired) {
         if (reproofed) return {};
         reproofed = true;
@@ -132,6 +146,8 @@ for (var attempt = 0; attempt < 5; attempt++) {
 | --- | --- | --- |
 | `code==200 && data` | 成功 | 返回 |
 | `browserProofRequired` | 证明缺失/过期/签名错/时间偏 | `ensureProof()` 一次，重试 |
+| `readSessionRequired` | 阅读会话缺失/过期/被新页面顶掉 | 重抓章节页取新 `readSession` 重试一次 |
+| `readHeartbeatRequired` | 需要阅读心跳 | 补报 `/user/activity/pulse` 一次，重试 |
 | `{"code":403,"msg":"请求无效"}` | token 缺失/过期，或设备 cookie 失效 | 先 `warm()` 首页，再重试；仍失败则 `ensureProof()` |
 | `captchaRequired` | 风控要滑块 | 直接降级，不重试 |
 | `429` / 频繁 | 限速 | 提示/退避，别立刻连打 |
@@ -150,6 +166,33 @@ for (var attempt = 0; attempt < 5; attempt++) {
   `CookieManager.getCookie(url)` 写回 CookieStore，返回后读 `Authorization` 再 `saveToken()`。
   登录/验证后 `novel_browser_device` 可能换成 WebView 的，下一次正文请求会自动重 proof。
 - 失败时返回可读提示（"需要完成滑块安全验证…"），不要返回空章节
+
+### 3.6 阅读会话与阅读心跳（SSR 会话令牌 + 行为心跳）
+
+有些站在「证明 + 签名」之后又叠了一层**阅读会话**和**阅读心跳**（书海阁 2026-12-18 加的就是这个），
+识别特征是 403 JSON 里的 `readSessionRequired` / `readHeartbeatRequired`，以及页面 JS 里的
+`X-Read-Session`、`/user/activity/pulse`、`setReadSessionToken`、`ReadingTracker`：
+
+1. **阅读会话 `readSession`**：章节 HTML 的 SSR 数据（如 `<script type="application/json" id="readPageBootstrap">`）
+   里带一个 `v1.<ts>.<hex>.<bookId>.<sig>` 令牌；调正文接口要带 `X-Read-Session: <readSession>`
+2. **每次打开章节页都会签发新的**；旧会话可能被拒（`readSessionRequired`），甚至在已签发新会话后再用旧会话
+   会被直接判 `captchaRequired`——所以永远用最近一次章节页里的值
+3. **全局 `header` 不能加 `X-Requested-With: XMLHttpRequest`**：站点用这个头区分「导航」和「XHR」，
+   章节页被当成 XHR 时 SSR 数据里就**不下发 `readSession`**（表现为有 `readPageBootstrap` 但缺字段）。
+   `header` 只放导航请求也安全的头（UA/Accept/Referer/token），XHR 专用头由正文规则在 `baseHeaders()` 里加
+4. **拿不到 `readSession` 时**（比如旧目录缓存里 `chapterUrl` 还是接口地址）：正文规则先 `GET` 一次章节页
+   （**不要带 X-Requested-With**）取新会话，顺带续期 token；收到 `readSessionRequired` 也照此重试一次
+5. **阅读心跳 `/user/activity/pulse`**（不走 `/book/*`，不需要证明签名，但要 `X-Browser-Token` + XHR 头）：
+   POST JSON，关键字段 `clientSessionId`（32 hex）、`tabId`、`seq`（从 1 递增）、`eventType`
+   （`start` / `active` / `chapter_changed` / `end`）、`bookId`、`chapterId`、`clientElapsedMs`、
+   `visible/focused/recentlyActive`、`protocolVersion:3`、`pageType:"reading"`、
+   `deviceId`（= cookie `novel_presence_device_id`）、`sessionId`
+   - 首次发 `eventType:"start"`（seq 1，elapsed 0），之后发 `active`（seq 递增，elapsed = 累计毫秒）
+   - 响应 `data.reading` 里有 `tracked`、`acceptedSeq`、`sessionExpired`；`sessionExpired` 时重建会话再发一次 `start`
+   - 收到 `readHeartbeatRequired` 时补报一次 pulse 再重试接口（浏览器也是 `flushHeartbeat` → 重试）
+   - 心跳状态存书源变量（如 `washai_pulse`）跨章节复用同一 `clientSessionId`
+6. **风控**：短时间连续读多章（几秒内 2~4 章）会直接 `captchaRequired`（无论有没有心跳），
+   正常阅读节奏不会；不要试图伪造 `clientElapsedMs` 绕过，收到滑块就降级让用户过一次
 
 ## 4. 纯 JS 密码学（没有 WebCrypto / Java 类时）
 
@@ -191,6 +234,9 @@ for (var attempt = 0; attempt < 5; attempt++) {
    - 时间偏移：模拟服务端时钟差 10 分钟，验证 `off` 校准
    - 滑块：verify 返回 `captchaRequired` → 降级 WebView DOM / 提示文案
    - 旧目录缓存：`chapterUrl` 仍是接口地址、`src` 是 403 JSON → 仍能自愈
+   - 阅读会话：章节页 SSR 带 `readSession` → 接口带 `X-Read-Session`；`readSessionRequired` 重抓章节页恢复；
+     章节页请求不能带 `X-Requested-With`（否则 mock 也不下发 readSession，防回归）
+   - 阅读心跳：`readHeartbeatRequired` → 补报 pulse（`start` 后 `active`、seq 递增）→ 重试 200
    - 登录：正常登录；`captchaRequired` → 自动 `webLogin()` → 回读 cookie 保存
 2. **真站校验**：`assets/legado-check.mjs` 已支持 POST/body、`source` 变量、`cookie.getCookie/setCookie`、
    `java.randomUUID/longToast/startBrowserAwait`，`webView` 选项返回空 body 走降级。
@@ -204,7 +250,10 @@ for (var attempt = 0; attempt < 5; attempt++) {
 - [ ] 时间戳用 challenge 的 `serverTime` 校准过
 - [ ] proof 过期重做时复用密钥，不重新生成
 - [ ] `captchaRequired` 不重试、不循环
+- [ ] 全局 `header` 没有放 `X-Requested-With` 等 XHR 专用头（会抑制 SSR 下发会话令牌）；XHR 头只在正文规则里加
 - [ ] `chapterUrl` 没有指向需要签名的接口（旧缓存 URL 也能自愈）
+- [ ] 若有 `readSession`：每次用最近一次章节页的会话；`readSessionRequired` 能重抓章节页恢复
+- [ ] 若有 `readHeartbeatRequired`：能补报 pulse 并重试；pulse 的 seq / clientSessionId 跨章节保持一致
 - [ ] 指纹 `environment` 字段完整（webgl/uaData 非 null）
 - [ ] 凭证有 cookie 兜底（客户端无 `source.put` 也能用）
 - [ ] 所有 `java.ajax` 参数拼 JSON 用 `JSON.stringify`，没有手写转义

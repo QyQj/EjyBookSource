@@ -212,3 +212,55 @@ html;
 - 纯 JS 签名在 Node 里约 0.2s/次；Rhino 解释执行会慢一个量级，只在首次/每 30 分钟发生
 - `assets/legado-check.mjs` 已补上 POST/body、`source` 变量、`cookie.getCookie/setCookie`、`java.randomUUID/longToast`
   等模拟，`all` 四阶段可跑通
+
+## 10. 2026-12-18 升级：阅读会话 `readSession` + 阅读心跳 `activity/pulse`
+
+升级后接口返回：
+
+```
+403 {"code":403,"msg":"页面阅读会话已失效，请刷新页面","readSessionRequired":true}
+```
+
+### 新增了什么
+
+- 章节 HTML 的 `<script type="application/json" id="readPageBootstrap">` JSON 里多了 `readSession`：
+  `v1.<签发时间戳>.<32hex>.<bookId>.<签名>`，每次打开章节页都签发新的，与书绑定
+- `front_request.js` 给 `/book/queryReadPage` 加请求头 `X-Read-Session: <readSession>`（来自 `FrontRequest.setReadSessionToken`）
+- 新脚本 `reading_tracker.js`：每 ~90 秒 `POST /user/activity/pulse` 上报阅读时长
+  （`clientSessionId`/`tabId`/`seq`/`eventType` start/active/chapter_changed/end/`clientElapsedMs`/
+  `visible/focused/recentlyActive`/`protocolVersion:3`/`deviceId`/`sessionId`）
+- 新失败标志：`readSessionRequired`（重抓章节页换会话）、`readHeartbeatRequired`（补报心跳后重试）
+- `front_guard.js` 也小改了：`ensureBrowserProof(force, interactive)` 只有可见页面才允许弹滑块；
+  `/browser/renew` 改成 fetch 并带 `X-Browser-Token`；`renewBrowserToken` 先 renew 失败再 proof 再 renew
+
+### 关键坑：全局 `X-Requested-With` 会抑制 `readSession`
+
+站点用 `X-Requested-With: XMLHttpRequest` 区分 XHR 与页面导航：章节 HTML 请求只要带了这个头，
+`readPageBootstrap` 里就**没有 `readSession` 字段**（实测：带 XHR 头时 bootstrap keys 只有
+`book,bookIndex,preBookIndexId,nextBookIndexId,needBuy`；不带时才有 `readSession`）。
+旧书源的全局 `header` 恰好一直加着这个头，导致章节页永远拿不到会话。
+
+修复：`header.js` 删掉全局 `X-Requested-With`（`X-Browser-Token` 保留不影响），
+只在正文规则 `baseHeaders()` / 登录 POST / 历史上报这些真正的 XHR 里显式加。
+
+### 另一个坑：旧会话会触发滑块
+
+实测：先打开章节页 A 拿到 rsA，再打开章节页 B 拿到 rsB，之后拿 rsA 调接口会直接 `captchaRequired`
+（哪怕 rsB 也能调 A 章）。所以永远用**最近一次章节页**的 `readSession`；Legado 每章都先抓章节页，
+正好满足。旧目录缓存（chapterUrl 仍是接口地址）拿不到 `readSession` 时，正文规则先 `GET` 一次章节页
+（不带 XHR 头）取会话再调接口。
+
+### 风控观察
+
+- 几秒内连续读 2~4 章（不管有没有 pulse、间隔 1.3s 还是 15s）都会 `captchaRequired`；
+  正常阅读节奏不受影响。滑块仍走 WebView/弹出浏览器降级
+- 心跳按浏览器逻辑：收到 `readHeartbeatRequired` 才补报（首次 `eventType:"start"`、`seq:1`，
+  之后 `active`、`seq` 递增，状态存书源变量 `washai_pulse`；响应 `sessionExpired` 时重建会话再 `start`）
+
+### 实测数字（2026-12-21）
+
+- 首次阅读：章节页（带 readSession）→ 接口 403 proof → register/challenge/verify → 接口 200（5347 字符）
+- 第二次阅读：章节页 + 接口各 1 次 → 200（5400 字符），只带 `X-Read-Session` 即通过
+- 删 `novel_front_proof` 模拟过期：403 → 重 proof → 接口 200（5340 字符，密钥复用）
+- 离线单测 64/64（新增 readSession、readSessionRequired、readHeartbeatRequired、header 回归）
+- `legado-check.mjs all`：正文 2662 字符 / 88 段

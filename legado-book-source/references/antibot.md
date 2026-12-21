@@ -10,7 +10,8 @@
 | `__jsluid` / `acw_sc__v2` / `_abck` / `bm_sz` | 瑞数 / Akamai | 基本放弃 |
 | 5 秒后自动跳转（meta refresh + JS） | 简单 JS 跳转 | 有时能，看是否只查 cookie |
 | 403 JSON `{"browserProofRequired":true,…}`，JS 有 `/browser/proof/*`、`X-Browser-Proof-*` | 设备证明 + 逐请求签名 | 能，但要用纯 JS 做 ECDSA 挑战 + HMAC 签名（见 `browser-proof-and-signing.md`） |
-| 403 JSON `{"captchaRequired":true,"captchaUrl":"…slide",…}` | 滑块验证（风控触发，登录也常见 `purpose:"login"`） | 不能自动过，要人拖滑块 → 降级 WebView / 弹出浏览器 |
+| 403 JSON `{"readSessionRequired":true,…}` / `{"readHeartbeatRequired":true,…}`，JS 有 `X-Read-Session`、`/user/activity/pulse` | 阅读会话 + 阅读心跳 | 能：带章节页 SSR 的 `readSession`、失效重抓章节页；心跳缺失补报 pulse（见 `browser-proof-and-signing.md` 3.6） |
+| 403 JSON `{"captchaRequired":true,"captchaUrl":"…slide",…}` | 滑块验证（风控触发，登录也常见 `purpose:"login"`；短时间连读多章也会触发） | 不能自动过，要人拖滑块 → 降级 WebView / 弹出浏览器 |
 
 **先逐路径确认范围**（很多站只挡 HTML，不挡接口；有的只在「Under Attack」窗口期整站挑战）：
 
