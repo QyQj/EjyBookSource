@@ -257,6 +257,18 @@ html;
 - 心跳按浏览器逻辑：收到 `readHeartbeatRequired` 才补报（首次 `eventType:"start"`、`seq:1`，
   之后 `active`、`seq` 递增，状态存书源变量 `washai_pulse`；响应 `sessionExpired` 时重建会话再 `start`）
 
+### 风控绑设备 cookie 与“弹出页面没有滑块、直接可读”
+
+- `captchaRequired` 绑在 `novel_browser_device` 上：同设备重 proof（mode A）、换新密钥（mode B）后 API 仍
+  `captchaRequired`；删掉 `novel_browser_device` 让首页重新下发 + 重新 proof（mode C）→ API 立刻 200
+- 所以 `captchaRequired` 时不要在同设备上重试/重 proof，直接走 WebView
+- 用户实测反馈“弹出的页面里没有滑块，能直接阅读”：WebView 没完整带上 Legado 的设备 cookie，
+  服务端给了新设备 cookie，页面 JS 自己完成证明后直接读到正文
+- 利用这一点：`startBrowserAwait(page, "书海阁：返回后继续阅读", false)` 返回后，WebView cookie 已同步回
+  CookieStore；书源用**原密钥**再调一次 `fetchApi()`（新设备 → `browserProofRequired` → 重新登记/证明 → 200），
+  不依赖 DOM 抠取也能拿到干净的 `contentHtml`（实测：换设备 cookie 后原密钥重 proof → 接口 200，5340 字符）
+- 文案也改成“当前请求被站点风控拦截，正在打开页面…”而不是“需要完成滑块安全验证”，避免用户找滑块
+
 ### 实测数字（2026-12-21）
 
 - 首次阅读：章节页（带 readSession）→ 接口 403 proof → register/challenge/verify → 接口 200（5347 字符）

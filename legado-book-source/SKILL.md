@@ -187,7 +187,9 @@ node assets/legado-check.mjs booksource.json info <书籍URL> --cookie "cf_clear
 - **SSR 会话令牌（`readSession` 之类）每次开页都换新**：永远用最近一次章节页里的值；拿旧会话调接口
   可能被拒（`readSessionRequired`）甚至直接触发滑块；旧目录缓存指向接口时先抓一次章节页取会话。
 - **短时间连续读多章会触发滑块风控**：这是按阅读速度/章节数判的，不要伪造心跳时长去绕；
-  按正常阅读节奏不会触发，触发就走浏览器降级。
+  按正常阅读节奏不会触发，触发就走浏览器降级。风控标记常绑在设备 cookie 上（同设备重 proof/换密钥都不解除），
+  而 WebView 打开页面时往往拿到新设备 cookie、没有滑块直接可读；返回后 cookie 同步回 CookieStore，
+  用原密钥按新设备重 proof 再调接口即可恢复直连（`references/browser-proof-and-signing.md` 3.6）。
 
 ## 参考
 

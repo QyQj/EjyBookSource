@@ -193,6 +193,12 @@ for (var attempt = 0; attempt < 7; attempt++) {
    - 心跳状态存书源变量（如 `washai_pulse`）跨章节复用同一 `clientSessionId`
 6. **风控**：短时间连续读多章（几秒内 2~4 章）会直接 `captchaRequired`（无论有没有心跳），
    正常阅读节奏不会；不要试图伪造 `clientElapsedMs` 绕过，收到滑块就降级让用户过一次
+7. **风控标记绑在设备 cookie 上**（如 `novel_browser_device`）：实测同设备重新 proof / 换密钥都不解除，
+   换一个新设备 cookie 才恢复。但 WebView 打开章节页时，客户端往往没把整串 cookie 正确塞进 WebView
+   （例如 Legado 的 `CookieManager.setCookie(url, 整串)` 只认第一个 cookie），WebView 会拿到新设备 cookie
+   → 页面自己的 JS 完成证明后**没有滑块、直接就能读**。利用这一点：弹出浏览器返回后，WebView 的 cookie 已同步回
+   CookieStore，书源直接用**原密钥**再 `fetchApi()` 一次（会按新设备 `register → challenge → verify`），
+   就能拿到干净的 `contentHtml`，不依赖 DOM 抠取是否成功
 
 ## 4. 纯 JS 密码学（没有 WebCrypto / Java 类时）
 
